@@ -1,10 +1,10 @@
 #!/bin/sh
-# Assembles build/Kid Pix 3D.app: the Universal 2 host, the ported frameworks
+# Assembles build/KID PIX 3D.app: the Universal 2 host, the ported frameworks
 # and the original Info.plist and resources (linked, not copied).
 set -e
 cd "$(dirname "$0")/.."
 ORIG=${ORIG:-/Volumes/SSD/larsen/kidpix3d-work/orig/Kid Pix 3D.app}
-APP="build/Kid Pix 3D.app"
+APP="build/KID PIX 3D.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks"
 make >/dev/null
@@ -36,7 +36,7 @@ if [ -n "$STANDALONE" ]; then
 else
 	ln -s "$ORIG/Contents/Resources" "$APP/Contents/Resources"
 	# the toons, stamps, frames and sounds: LIBS, else the installed original's
-	L=${LIBS:-/Volumes/SSD/Applications/Kid Pix 3D.app/Contents/Libraries}
+	L=${LIBS:-/Volumes/SSD/Applications/KID PIX 3D.app/Contents/Libraries}
 	[ -d "$L" ] && ln -s "$L" "$APP/Contents/Libraries"
 fi
 python3 -I - "$ORIG/Contents/Info.plist" "$APP/Contents/Info.plist" <<'P'

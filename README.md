@@ -20,7 +20,7 @@ app is not committed.
 
 ## Build
 `make` builds the ported frameworks into `build/Frameworks/`.
-`tools/mkbundle.sh` assembles `build/Kid Pix 3D.app`, a Universal 2 host shell that loads
+`tools/mkbundle.sh` assembles `build/KID PIX 3D.app`, a Universal 2 host shell that loads
 the ported frameworks and the original resources (`STANDALONE=1 LIBS=<folder>` bundles them).
 
 ## What runs
