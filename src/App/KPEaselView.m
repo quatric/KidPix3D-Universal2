@@ -1140,7 +1140,7 @@ static NSRect DarkInside(CGImageRef art, NSRect at)
     NSMutableParagraphStyle *centred = [[[NSMutableParagraphStyle alloc] init] autorelease];
     centred.alignment = NSTextAlignmentCenter;
     centred.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSFont *font = [NSFont boldSystemFontOfSize:13];
+    NSFont *font = [NSFont fontWithName:@"LucidaGrande" size:12] ?: [NSFont systemFontOfSize:12];      // plain, as the recording's "Birthday", "Golden Retriever"
     NSDictionary *plain = @{NSFontAttributeName: font, NSForegroundColorAttributeName: [NSColor colorWithDeviceRed:0.6 green:0.8 blue:1 alpha:1], NSParagraphStyleAttributeName: centred};
     // the capitals' height centred in the field: the line's top is the baseline less the ascender (the view is flipped)
     CGFloat baseline = round(NSMidY(field) + font.capHeight / 2);

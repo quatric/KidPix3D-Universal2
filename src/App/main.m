@@ -942,6 +942,17 @@ static BOOL KPFullScreenReached;                // once full screen, leaving it 
 
 - (void)applicationDidFinishLaunching:(NSNotification *)aNotification
 {
+    if (getenv("KP3D_TRAY")) {      // KP3D_TRAY=message[,message...]: those console buttons pressed a second apart from KP3D_TRAY_AT seconds (6) on, for comparing trays; -n is option n of the row
+        NSArray *messages = [[NSString stringWithUTF8String:getenv("KP3D_TRAY")] componentsSeparatedByString:@","];
+        double at = getenv("KP3D_TRAY_AT") ? atof(getenv("KP3D_TRAY_AT")) : 6;
+        KPAppDelegate *me = self;
+        for (NSUInteger k = 0; k < [messages count]; k++)
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((at + k) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                int m = [messages[k] intValue];
+                if (m < 0 && me.easel.optionHandler) me.easel.optionHandler(-m - 1);
+                else if (m > 0 && me.easel.messageHandler) me.easel.messageHandler(m);
+            });
+    }
     if (getenv("KP3D_FRAMES")) {      // KP3D_FRAMES=dir (KP3D_FRAMES_SECS, 60): the app's visible windows as PNGs every half second (dir/0012_w1.png), then quit; for comparing animations with a recording
         NSString *dir = [NSString stringWithUTF8String:getenv("KP3D_FRAMES")];
         double secs = getenv("KP3D_FRAMES_SECS") ? atof(getenv("KP3D_FRAMES_SECS")) : 60;
@@ -2942,10 +2953,7 @@ static id KPThumbnail(CGImageRef image)
     self.trayCategory = category;
     KPEaselView *e = self.easel;
     NSString *title = category >= 0 && category < (NSInteger)[self.trayCategories count] ? self.trayCategories[(NSUInteger)category] : @"";
-    NSMutableParagraphStyle *centred = [[[NSMutableParagraphStyle alloc] init] autorelease];
-    centred.alignment = NSTextAlignmentCenter;
-    centred.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSDictionary *attrs = @{NSFontAttributeName: [NSFont boldSystemFontOfSize:13], NSForegroundColorAttributeName: [NSColor colorWithDeviceRed:0.1 green:0.12 blue:0.3 alpha:1], NSParagraphStyleAttributeName: centred};
+    NSDictionary *attrs = KPTrayFieldAttributes();
     NSRect field = self.trayBrowserKind != 7 ? NSMakeRect(165, 708, 155, 28) : NSMakeRect(157, 683, 170, 28);      // the list's field: 18901's is lower and narrower than the 3D animations' 18900
     [e setLabel:[[[NSAttributedString alloc] initWithString:title attributes:attrs] autorelease] inRect:field forMessage:18801];
     KPOptionsShown = KPOptionsLibrary;
@@ -3063,6 +3071,32 @@ static id KPThumbnail(CGImageRef image)
     [self fillTrayBrowserCategory:((self.trayCategory + step) % n + n) % n];
 }
 
+// A library tray's field (the category list, the stamp set's name): the name centred in Lucida Grande 12, plain and black, as the
+// original's (the system font of 10.6; the recording's "3D Scenes", "Celebrate", "Ad Lib").
+static NSDictionary *KPTrayFieldAttributes(void)
+{
+    NSMutableParagraphStyle *centred = [[[NSMutableParagraphStyle alloc] init] autorelease];
+    centred.alignment = NSTextAlignmentCenter;
+    centred.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSFont *font = [NSFont fontWithName:@"LucidaGrande" size:12] ?: [NSFont systemFontOfSize:12];
+    return @{NSFontAttributeName: font, NSForegroundColorAttributeName: [NSColor blackColor], NSParagraphStyleAttributeName: centred};
+}
+
+// A field's menu as the original's pop-up: the checked item over the field, the menu at least as wide as it, in the field's font.
+static void KPPopUpFieldMenu(NSMenu *menu, KPEaselView *easel, int message, NSInteger chosen)
+{
+    menu.font = KPTrayFieldAttributes()[NSFontAttributeName];
+    NSRect field = [easel rectForMessage:message];
+    NSMenuItem *on = chosen >= 0 && chosen < [menu numberOfItems] ? [menu itemAtIndex:chosen] : nil;
+    if (NSIsEmptyRect(field)) {
+        NSEvent *e = [NSApp currentEvent];
+        [menu popUpMenuPositioningItem:on atLocation:e ? [easel convertPoint:e.locationInWindow fromView:nil] : NSZeroPoint inView:easel];
+        return;
+    }
+    menu.minimumWidth = field.size.width;
+    [menu popUpMenuPositioningItem:on atLocation:NSMakePoint(NSMinX(field), NSMinY(field) + 4) inView:easel];      // the easel is flipped: the item's top on the field's
+}
+
 // A press on the list's field: its categories as a menu, the one shown checked.
 - (void)showTrayLibraryMenu
 {
@@ -3076,8 +3110,7 @@ static id KPThumbnail(CGImageRef image)
         [menu addItem:item];
     }
     if (getenv("KP3D_CLICKTEST") || getenv("KP3D_SELFTEST")) { [self chooseTrayLibrary:[menu itemAtIndex:[menu numberOfItems] - 1]]; return; }
-    NSEvent *e = [NSApp currentEvent];
-    [menu popUpMenuPositioningItem:nil atLocation:e ? [self.easel convertPoint:e.locationInWindow fromView:nil] : NSZeroPoint inView:self.easel];
+    KPPopUpFieldMenu(menu, self.easel, 18801, self.trayCategory);
 }
 
 - (void)chooseTrayLibrary:(NSMenuItem *)item { if (self.trayLibraryShown) [self fillTrayBrowserCategory:item.tag]; }
@@ -4670,8 +4703,7 @@ static CGImageRef KPGradientSwatch(const uint8_t *data, size_t length, int index
         [menu addItem:item];
     }
     if (getenv("KP3D_CLICKTEST") || getenv("KP3D_SELFTEST")) { [self chooseStampLibrary:[menu itemAtIndex:0]]; return; }
-    NSEvent *e = [NSApp currentEvent];
-    [menu popUpMenuPositioningItem:nil atLocation:e ? [self.easel convertPoint:e.locationInWindow fromView:nil] : NSZeroPoint inView:self.easel];
+    KPPopUpFieldMenu(menu, self.easel, 18702, self.stampSets->current);
 }
 
 - (void)chooseStampLibrary:(NSMenuItem *)item { [self showStampLibrary:(int)item.tag]; }
@@ -4891,11 +4923,7 @@ static NSMutableDictionary *KPOptionRows;      // each kind's pictures, made onc
     if (kind == KPOptionsStamps) {      // the library's name in the field beside its arrows
         NSArray *sets = [self stampLibraries];
         NSString *title = set < (int)[sets count] ? [[[sets[(NSUInteger)set] firstObject][0] lastPathComponent] stringByDeletingPathExtension] : @"";
-        NSMutableParagraphStyle *centred = [[[NSMutableParagraphStyle alloc] init] autorelease];
-        centred.alignment = NSTextAlignmentCenter;
-        centred.lineBreakMode = NSLineBreakByTruncatingTail;
-        NSDictionary *attrs = @{NSFontAttributeName: [NSFont boldSystemFontOfSize:13], NSForegroundColorAttributeName: [NSColor colorWithDeviceRed:0.1 green:0.12 blue:0.3 alpha:1], NSParagraphStyleAttributeName: centred};
-        [e setLabel:[[[NSAttributedString alloc] initWithString:title ?: @"" attributes:attrs] autorelease] inRect:NSMakeRect(157, 683, 170, 28) forMessage:18702];      // centred in the field's light inside
+        [e setLabel:[[[NSAttributedString alloc] initWithString:title ?: @"" attributes:KPTrayFieldAttributes()] autorelease] inRect:NSMakeRect(157, 683, 170, 28) forMessage:18702];      // centred in the field's light inside
     }
     if (!KPOptionRows) KPOptionRows = [[NSMutableDictionary alloc] init];
     NSMutableDictionary *rows = KPOptionRows;
