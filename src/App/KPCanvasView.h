@@ -190,6 +190,11 @@ CGImageRef KPTintGreyTile(CGImageRef tile, const uint8_t rgb[3]);
 - (BOOL)selectThreeDObjectStep:(int)step;
 // The grab hand: a press drags a placed object (as Command does) and paints nothing. The Big Eraser: a press clears the page. Choosing a tool resets both.
 @property (nonatomic, assign) BOOL grabHand;
+// While the 3D Animations tray is up: a press on a placed 3D toon drags it, as the grab hand's does; a press beside it paints as usual.
+@property (nonatomic, assign) BOOL toonsMovable;
+@property (nonatomic, copy) BOOL (^toonsMovableHandler)(void);      // asked at each press when toonsMovable is off (the shell: is that tray up?)
+// A view point as a placed toon's point (the page's pixels, origin at the top left), for addThreeDObject:atPoint:.
+- (NSPoint)threeDPointForViewPoint:(NSPoint)viewPoint;
 @property (nonatomic, assign) BOOL bigEraser;
 @property (nonatomic, assign) NSInteger bigEraserEffect;      // the Big Eraser's effect: 0 the page empties at once, else a KPTransition + 1
 - (void)clearWithTransition:(KPTransition)kind;

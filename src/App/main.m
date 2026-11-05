@@ -1234,6 +1234,8 @@ static BOOL KPFullScreenReached;                // once full screen, leaving it 
         self.canvas.textChangeHandler = ^{ [me showTextTrayLabels]; };      // the size field follows the caret
         self.easel.optionHandler = ^(NSInteger index) { if (KPOptionsShown == KPOptionsLibrary) [me chooseTrayEntry:index]; else [me chooseToolOption:index]; };
         self.easel.optionDragHandler = ^(NSInteger index, NSPoint at, BOOL dropped) { [me dragTrayItem:index to:at dropped:dropped]; };
+        // while the 3D Animations tray is up, a press on a placed 3D toon drags it (a press beside it paints with the tool as usual)
+        self.canvas.toonsMovableHandler = ^BOOL(void) { return KPOptionsShown == KPOptionsLibrary && me.trayLibraryShown && me.trayBrowserKind == 7; };
         self.easel.messageHandler = ^(int message) {          // the buttons whose job the art makes clear; the others only show their art and play their sound
             switch (message) {
                 case 222: [me.easel showTrayTable:9385 backdrop:0]; [me showTrayBrowserKind:2]; break;   // Stickers: its tray with the libraries (STICKERS and FLAGS tabs)
@@ -1811,6 +1813,35 @@ static BOOL KPFullScreenReached;                // once full screen, leaving it 
             [self placeToon:nil];
             EXPECT(self.canvas.threeDObjectCount == placed + 1 && [self.canvas threeDObjectFrameCountAtIndex:placed] > 1);
             EXPECT([self.canvas threeDObjectPointAtIndex:placed].x > 100);
+            // the 3D Animations tray: a press picks a toon without placing it; dragged and let go over the page it is placed there, and a press
+            // on it (no grab hand, no Command) drags it while that tray is up
+            if (self.easel) {
+                [self showAnimationsTab:YES];
+                if ([self.trayEntries count]) {
+                    NSUInteger had = self.canvas.threeDObjectCount;
+                    [self chooseTrayEntry:0];
+                    EXPECT(self.canvas.threeDObjectCount == had);
+                    NSPoint view = NSMakePoint(NSMidX(self.canvas.bounds) - 100, NSMidY(self.canvas.bounds) + 60);
+                    NSPoint win = [self.canvas convertPoint:view toView:nil];
+                    [self dragTrayItem:0 to:win dropped:NO];
+                    [self dragTrayItem:0 to:win dropped:YES];
+                    EXPECT(self.canvas.threeDObjectCount == had + 1);
+                    NSPoint want = [self.canvas threeDPointForViewPoint:view], got = [self.canvas threeDObjectPointAtIndex:had];
+                    EXPECT(fabs(got.x - want.x) < 1 && fabs(got.y - want.y) < 1);
+                    NSInteger hit = [self.canvas threeDObjectIndexAtPoint:got];
+                    if (hit == (NSInteger)had) {
+                        NSPoint to = [self.canvas convertPoint:NSMakePoint(view.x + 50, view.y - 30) toView:nil];
+                        NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:win modifierFlags:0 timestamp:0 windowNumber:self.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+                        NSEvent *drag = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:to modifierFlags:0 timestamp:0 windowNumber:self.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+                        NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:to modifierFlags:0 timestamp:0 windowNumber:self.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+                        [self.canvas mouseDown:down]; [self.canvas mouseDragged:drag]; [self.canvas mouseUp:up];
+                        NSPoint moved = [self.canvas threeDObjectPointAtIndex:had], wantMoved = [self.canvas threeDPointForViewPoint:NSMakePoint(view.x + 50, view.y - 30)];
+                        EXPECT(fabs(moved.x - wantMoved.x) < 1 && fabs(moved.y - wantMoved.y) < 1 && self.canvas.threeDObjectCount == had + 1);
+                    } else printf("toon drag: the toon's middle pixel is clear, move not checked\n");
+                    [self.canvas undo]; [self.canvas undo];      // the move and the placing
+                }
+                [self dropTrayBrowser];
+            }
             // Add Page to Slide Show takes the page as it is, with the placed toon; two pages make a two slide show
             [self addSlide:nil];
             int16_t blip[400];
@@ -2527,24 +2558,41 @@ static BOOL KPFullScreenReached;                // once full screen, leaving it 
 
 - (BOOL)placeToonEntry:(NSArray *)entry
 {
-    if (!entry || ![entry[2] boolValue]) return NO;
+    NSSize size = [self.canvas bounds].size;
+    return [self placeToonEntry:entry atPoint:NSMakePoint(size.width, size.height)];   // the centre, in bitmap pixels (twice the view)
+}
+
+// The scale a 3D toon of the tray is placed at: the costume frames (5 fields) as they are, the others by their name and width.
+- (double)placedScaleOfToonEntry:(NSArray *)entry data:(NSData *)copy name:(NSString *)name
+{
+    if ([entry count] >= 5 || !copy) return 1;
+    MHK3DA *toon = MHK3DACreate([copy bytes], [copy length]);
+    size_t width = 0, height = 0;
+    if (toon) MHK3DASize(toon, &width, &height);
+    MHK3DAFree(toon);
+    return [self defaultToonScaleForName:name nativeWidth:width];
+}
+
+// The toon of a tray entry: its t3DA data and its tATX name (nil when the library has no such toon).
+- (NSData *)toonDataOfEntry:(NSArray *)entry name:(NSString **)nameOut
+{
+    if (!entry || ![entry[2] boolValue]) return nil;
     MHKArchive *archive = MHKArchiveOpen([entry[0] fileSystemRepresentation]);
     size_t length = 0, nameLength = 0;
     const uint8_t *data = archive ? MHKArchiveResourceData(archive, MHK_TYPE('t', '3', 'D', 'A'), [entry[1] unsignedShortValue], &length) : NULL;
     NSData *copy = data ? [NSData dataWithBytes:data length:length] : nil;
     const uint8_t *text = archive ? MHKArchiveResourceData(archive, MHK_TYPE('t', 'A', 'T', 'X'), [entry[1] unsignedShortValue], &nameLength) : NULL;
-    NSString *name = text ? [[[NSString alloc] initWithBytes:text length:nameLength encoding:NSMacOSRomanStringEncoding] autorelease] : nil;
+    if (nameOut) *nameOut = text ? [[[NSString alloc] initWithBytes:text length:nameLength encoding:NSMacOSRomanStringEncoding] autorelease] : nil;
     if (archive) MHKArchiveClose(archive);
-    double scale = 1;
-    if ([entry count] < 5 && copy) {   // the costume frames (5 fields) are placed as they are
-        MHK3DA *toon = MHK3DACreate([copy bytes], [copy length]);
-        size_t width = 0, height = 0;
-        if (toon) MHK3DASize(toon, &width, &height);
-        MHK3DAFree(toon);
-        scale = [self defaultToonScaleForName:name nativeWidth:width];
-    }
-    NSSize size = [self.canvas bounds].size;
-    return copy && [self.canvas addThreeDObject:copy atPoint:NSMakePoint(size.width, size.height) scale:scale];   // bitmap pixels: twice the view
+    return copy;
+}
+
+// A 3D toon on the page at `point` (the page's pixels, top-left origin: [canvas threeDPointForViewPoint:]).
+- (BOOL)placeToonEntry:(NSArray *)entry atPoint:(NSPoint)point
+{
+    NSString *name = nil;
+    NSData *copy = [self toonDataOfEntry:entry name:&name];
+    return copy && [self.canvas addThreeDObject:copy atPoint:point scale:[self placedScaleOfToonEntry:entry data:copy name:name]];
 }
 
 - (void)playToonEntry:(NSArray *)entry
@@ -2921,9 +2969,8 @@ static id KPThumbnail(CGImageRef image)
         if (![self playMovieEntry:entry]) NSBeep();
         return;
     }
-    if (self.trayBrowserKind == 7) {      // a 3D toon: on the page
+    if (self.trayBrowserKind == 7) {      // a 3D toon: picked, to be dragged onto the page (dragTrayItem places it where it is let go)
         self.lastToonEntry = entry;
-        if (![self placeToonEntry:entry]) NSBeep();
         return;
     }
     if (self.trayBrowserKind == 8) {      // a regular toon plays in the toon window (the page takes only 3D ones); a movie tool waits for a press on the picture
@@ -2948,20 +2995,30 @@ static id KPThumbnail(CGImageRef image)
     CGImageRelease(img);
 }
 
-// A sticker or a stamp dragged off the option row (the press has picked it): it follows the pointer at the size it will have on the page. Let
-// go over the page, a sticker floats there to be dragged into place (a press beside it sets it down), a stamp is stamped there as a click of
-// the stamp tool would; let go off the page, nothing.
+// A sticker, a stamp or a 3D toon dragged off the option row (the press has picked it): it follows the pointer at the size it will have on the
+// page. Let go over the page, a sticker floats there to be dragged into place (a press beside it sets it down), a stamp is stamped there as a
+// click of the stamp tool would, a 3D toon is placed there (and a press on it while its tray is up drags it again); let go off the page, nothing.
 - (void)dragTrayItem:(NSInteger)index to:(NSPoint)at dropped:(BOOL)dropped
 {
     static NSImageView *ghost;
     NSView *content = [self.window contentView];
     BOOL sticker = KPOptionsShown == KPOptionsLibrary && (self.trayBrowserKind == 2 || self.trayBrowserKind == 3) && KPHeldSticker;
     BOOL stamp = ((KPOptionsShown == KPOptionsLibrary && self.trayBrowserKind == 4) || KPOptionsShown == KPOptionsStamps) && self.canvas.tool == KPToolStamp;
-    if ((!sticker && !stamp) || !content) { [ghost removeFromSuperview]; return; }
+    BOOL toon = KPOptionsShown == KPOptionsLibrary && self.trayBrowserKind == 7 && index >= 0 && index < (NSInteger)[self.trayEntries count];
+    if ((!sticker && !stamp && !toon) || !content) { [ghost removeFromSuperview]; return; }
     if (!dropped) {
-        CGImageRef img = sticker ? CGImageRetain(KPHeldSticker) : [self.canvas copyStampImage];
+        CGImageRef img = NULL;
+        double toonScale = 1;
+        if (toon) {      // the toon's first frame at the size it will have on the page
+            NSString *name = nil;
+            NSData *data = [self toonDataOfEntry:self.trayEntries[(NSUInteger)index] name:&name];
+            MHK3DA *t = data ? MHK3DACreate([data bytes], [data length]) : NULL;
+            if (t && MHK3DAFrameCount(t)) img = MHK3DACreateImage(t, 0, 0);
+            MHK3DAFree(t);
+            toonScale = [self placedScaleOfToonEntry:self.trayEntries[(NSUInteger)index] data:data name:name];
+        } else img = sticker ? CGImageRetain(KPHeldSticker) : [self.canvas copyStampImage];
         CGFloat k = self.canvas.pixelsPerPoint;
-        NSSize points = sticker ? NSMakeSize(CGImageGetWidth(img) / k, CGImageGetHeight(img) / k) : [self.canvas stampViewSize];
+        NSSize points = sticker || toon ? NSMakeSize(CGImageGetWidth(img) * toonScale / k, CGImageGetHeight(img) * toonScale / k) : [self.canvas stampViewSize];
         NSSize size = [self.canvas convertSize:points toView:content];
         if (!img || size.width == 0) { CGImageRelease(img); return; }
         if (!ghost) { ghost = [[NSImageView alloc] initWithFrame:NSZeroRect]; ghost.imageScaling = NSImageScaleAxesIndependently; ghost.alphaValue = 0.85; }
@@ -2978,6 +3035,12 @@ static id KPThumbnail(CGImageRef image)
     NSPoint p = [self.canvas convertPoint:at fromView:nil];
     if (self.canvas.isHiddenOrHasHiddenAncestor || !NSPointInRect(p, self.canvas.bounds)) return;      // let go off the page: nothing
     if (sticker) { [self.canvas floatSticker:KPHeldSticker centredAt:p]; return; }
+    if (toon) {
+        NSArray *entry = self.trayEntries[(NSUInteger)index];
+        self.lastToonEntry = entry;
+        if (![self placeToonEntry:entry atPoint:[self.canvas threeDPointForViewPoint:p]]) NSBeep();
+        return;
+    }
     for (int up = 0; up < 2; up++) {
         NSEvent *e = [NSEvent mouseEventWithType:up ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown location:at modifierFlags:0 timestamp:0 windowNumber:self.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
         if (up) [self.canvas mouseUp:e]; else [self.canvas mouseDown:e];

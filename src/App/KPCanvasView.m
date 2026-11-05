@@ -419,6 +419,7 @@ static CGPoint KPPathOffset(NSData *path, BOOL loop, double seconds)
 
 - (void)dealloc
 {
+    [_toonsMovableHandler release];
     [_textChangeHandler release];
     _textChangeHandler = nil;      // the text settled below is the window's going away, not news
     [_pasteboard release];
@@ -946,6 +947,12 @@ static CGImageRef KPToonFrameImage(MHK3DA *toon, size_t frame, BOOL glasses)
         if (hit) return i;
     }
     return -1;
+}
+
+- (NSPoint)threeDPointForViewPoint:(NSPoint)viewPoint
+{
+    CGPoint b = [self bitmapPoint:viewPoint];
+    return NSMakePoint(b.x, _pixelSize.height - b.y);
 }
 
 - (BOOL)moveThreeDObjectAtIndex:(NSUInteger)i toPoint:(NSPoint)point
@@ -5051,7 +5058,7 @@ static void KPEngineBeforeStamp(RRealBrushTool *tool, void *context)
         else [self clear];
         return;
     }
-    if ((_grabHand || (KPModifierFlags() & NSEventModifierFlagCommand)) && [_threeDObjects count]) {   // Command (or the grab hand) on a placed toon: drag it (with Option: remove it)
+    if ((_grabHand || _toonsMovable || (_toonsMovableHandler && _toonsMovableHandler()) || (KPModifierFlags() & NSEventModifierFlagCommand)) && [_threeDObjects count]) {   // Command, the grab hand or the 3D Animations tray on a placed toon: drag it (with Option: remove it)
         NSPoint view = [self convertPoint:[event locationInWindow] fromView:nil];
         CGPoint b = [self bitmapPoint:view];
         NSPoint top = NSMakePoint(b.x, _pixelSize.height - b.y);   // the toons' points have the origin at the top left
