@@ -2073,6 +2073,11 @@ static BOOL KPFullScreenReached;                // once full screen, leaving it 
             // one tab per stamp set (Stamps/*.klb): the tabs' rows add up to all the pictures, a press on a tab shows that set
             RLibraryPanel *panel = self.panelView.panel;
             EXPECT([self.panelWindow isVisible] && self.panelKind == 2 && panel->tabCount == (int)[[self stampSetEntries] count] && panel->tabCount > 2);
+            if (getenv("KP3D_STAMPPANEL_PNG")) {
+                NSBitmapImageRep *srep = [self.panelView bitmapImageRepForCachingDisplayInRect:[self.panelView bounds]];
+                [self.panelView cacheDisplayInRect:[self.panelView bounds] toBitmapImageRep:srep];
+                [[srep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[NSString stringWithUTF8String:getenv("KP3D_STAMPPANEL_PNG")] atomically:YES];
+            }
             int total = 0;
             for (int t = 0; t < panel->tabCount; t++) {
                 RLibraryListSelectTab(self.panelList, t);
@@ -3166,10 +3171,21 @@ static void KPPopUpFieldMenu(NSMenu *menu, KPEaselView *easel, int message, NSIn
         stampCategories[t] = (int)t;
         // the set's library name cut to the tab's width ("Adv" for Adventure.klb)
         NSString *setName = t < [stampSetPaths count] ? [[stampSetPaths[t] lastPathComponent] stringByDeletingPathExtension] : @"";
-        [stampTitles addObject:[setName substringToIndex:MIN((NSUInteger)3, [setName length])]];
+        NSString *cut = [setName substringToIndex:MIN((NSUInteger)3, [setName length])];
+        unichar last = [setName length] > 3 ? [setName characterAtIndex:[setName length] - 1] : 0;
+        if (last >= '0' && last <= '9')     // a numbered set keeps its number ("To1", "To2")
+            cut = [NSString stringWithFormat:@"%@%C", [setName substringToIndex:2], last];
+        [stampTitles addObject:cut];
     }
     while ([stampTitles count] > MAX([stampSetPaths count], 2))
         [stampTitles removeLastObject];
+    NSCountedSet *cuts = [[[NSCountedSet alloc] initWithArray:stampTitles] autorelease];
+    for (NSUInteger t = 0; t < [stampSetPaths count] && t < [stampTitles count]; t++) {      // two sets cut to the same title ("Write Away",
+        NSString *setName = [[stampSetPaths[t] lastPathComponent] stringByDeletingPathExtension];      // "Write Stuff"): the second word's initial
+        NSArray *words = [setName componentsSeparatedByString:@" "];
+        if ([words count] < 2 || [[words lastObject] length] == 0 || [setName length] < 2) continue;
+        if ([cuts countForObject:stampTitles[t]] > 1) stampTitles[t] = [NSString stringWithFormat:@"%@%@", [setName substringToIndex:2], [[words lastObject] substringToIndex:1]];
+    }
     KPAppDelegate *me = self;
     NSArray *titles = kind == 0 ? @[@"Toons", @"3D toons"] : kind == 1 ? @[@"Stickers", @"Flags"] : kind == 3 ? @[@"Adv", @"Eve", @"Fan"] : stampTitles;
     self.panelView = [[[KPLibraryPanelView alloc] initWithList:self.panelList categories:kind == 0 ? toonCategories : kind == 1 ? stickerCategories : kind == 3 ? frameCategories : stampCategories tabTitles:titles onChoose:^(int item) {
