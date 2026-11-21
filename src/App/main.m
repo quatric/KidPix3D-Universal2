@@ -1259,7 +1259,7 @@ static BOOL KPFullScreenReached;                // once full screen, leaving it 
         self.easel.optionHandler = ^(NSInteger index) { if (KPOptionsShown == KPOptionsLibrary) [me chooseTrayEntry:index]; else [me chooseToolOption:index]; };
         self.easel.optionDragHandler = ^(NSInteger index, NSPoint at, BOOL dropped) { [me dragTrayItem:index to:at dropped:dropped]; };
         // while the 3D Animations tray is up, a press on a placed 3D toon drags it (a press beside it paints with the tool as usual)
-        self.canvas.toonsMovableHandler = ^BOOL(void) { return KPOptionsShown == KPOptionsLibrary && me.trayLibraryShown && me.trayBrowserKind == 7; };
+        self.canvas.toonsMovableHandler = ^BOOL(void) { return KPOptionsShown == KPOptionsLibrary && me.trayLibraryShown && (me.trayBrowserKind == 7 || me.trayBrowserKind == 8); };
         self.easel.messageHandler = ^(int message) {          // the buttons whose job the art makes clear; the others only show their art and play their sound
             switch (message) {
                 case 222: [me.easel showTrayTable:9385 backdrop:0]; [me showTrayBrowserKind:2]; break;   // Stickers: its tray with the libraries (STICKERS and FLAGS tabs)
@@ -2666,13 +2666,37 @@ static BOOL KPFullScreenReached;                // once full screen, leaving it 
     size_t width = 0, height = 0;
     if (toon) MHK3DASize(toon, &width, &height);
     MHK3DAFree(toon);
+    if (![entry[2] boolValue] && width) return MAX(0.3, MIN(3, [self.canvas bounds].size.width * 2 * 0.3 / (double)width));      // a 2D toon: its stage about a third of the page wide
     return [self defaultToonScaleForName:name nativeWidth:width];
+}
+
+// A 2D toon of a tray entry (tSWF) as t3DA data on a transparent background (KPToonDataFromSWF); the last one is kept, as a drag asks for it again at every step.
+- (NSData *)toonDataOfSWFEntry:(NSArray *)entry name:(NSString **)nameOut
+{
+    static NSString *keptKey, *keptName;
+    static NSData *keptData;
+    NSString *key = [NSString stringWithFormat:@"%@#%@", entry[0], entry[1]];
+    if (![key isEqualToString:keptKey]) {
+        MHKArchive *archive = MHKArchiveOpen([entry[0] fileSystemRepresentation]);
+        size_t length = 0, nameLength = 0;
+        const uint8_t *swf = archive ? MHKArchiveResourceData(archive, MHK_TYPE('t', 'S', 'W', 'F'), [entry[1] unsignedShortValue], &length) : NULL;
+        NSData *converted = swf ? KPToonDataFromSWF([NSData dataWithBytes:swf length:length]) : nil;
+        const uint8_t *text = archive ? MHKArchiveResourceData(archive, MHK_TYPE('t', 'A', 'T', 'X'), [entry[1] unsignedShortValue], &nameLength) : NULL;
+        NSString *name = text ? [[[NSString alloc] initWithBytes:text length:nameLength encoding:NSMacOSRomanStringEncoding] autorelease] : nil;
+        if (archive) MHKArchiveClose(archive);
+        if (!converted) return nil;
+        [keptKey release]; [keptData release]; [keptName release];
+        keptKey = [key retain]; keptData = [converted retain]; keptName = [name retain];
+    }
+    if (nameOut) *nameOut = keptName;
+    return keptData;
 }
 
 // The toon of a tray entry: its t3DA data and its tATX name (nil when the library has no such toon).
 - (NSData *)toonDataOfEntry:(NSArray *)entry name:(NSString **)nameOut
 {
-    if (!entry || ![entry[2] boolValue]) return nil;
+    if (!entry || ![entry[0] length]) return nil;
+    if (![entry[2] boolValue]) return [self toonDataOfSWFEntry:entry name:nameOut];
     MHKArchive *archive = MHKArchiveOpen([entry[0] fileSystemRepresentation]);
     size_t length = 0, nameLength = 0;
     const uint8_t *data = archive ? MHKArchiveResourceData(archive, MHK_TYPE('t', '3', 'D', 'A'), [entry[1] unsignedShortValue], &length) : NULL;
@@ -3043,6 +3067,8 @@ static id KPThumbnail(CGImageRef image)
     [e setLabel:[[[NSAttributedString alloc] initWithString:title attributes:attrs] autorelease] inRect:field forMessage:18801];
     KPOptionsShown = KPOptionsLibrary;
     [e setOptions:thumbs firstSlot:KPTrayLibrarySlot(self.trayBrowserKind) chosen:-1];
+    BOOL k0IsDraggable = self.trayBrowserKind == 0 || self.trayBrowserKind == 1 || self.trayBrowserKind == 9 || self.trayBrowserKind == 8;      // backgrounds and toons are picked when the press lets go, so a drag does not pick them
+    e.optionActsOnRelease = k0IsDraggable;
     e.optionNames = names;
 }
 
@@ -3078,14 +3104,28 @@ static id KPThumbnail(CGImageRef image)
         KPHeldSticker = image;
         return;
     }
+    if (![self setBackgroundFromEntry:entry]) NSBeep();
+}
+
+// The picture of a Backgrounds tray entry (the caller releases it), nil when the archive has none.
+- (CGImageRef)copyBackgroundImage:(NSArray *)entry
+{
     MHKArchive *a = MHKArchiveOpen([entry[0] fileSystemRepresentation]);
     size_t n = 0;
     const uint8_t *d = a ? MHKArchiveResourceData(a, MHK_TYPE('t', 'B', 'M', 'P'), [entry count] > 1 ? [entry[1] unsignedShortValue] : 1, &n) : NULL;
     CGImageRef img = d ? MHKImageCreate(d, n, NULL) : NULL;
     if (a) MHKArchiveClose(a);
-    if (!img) { NSBeep(); return; }
+    return img;
+}
+
+// A Backgrounds tray entry as the page's background (a click, or a drag let go over the page).
+- (BOOL)setBackgroundFromEntry:(NSArray *)entry
+{
+    CGImageRef img = [self copyBackgroundImage:entry];
+    if (!img) return NO;
     self.canvas.backgroundImage = [[[NSImage alloc] initWithCGImage:img size:NSZeroSize] autorelease];
     CGImageRelease(img);
+    return YES;
 }
 
 // A sticker, a stamp or a 3D toon dragged off the option row (the press has picked it): it follows the pointer at the size it will have on the
@@ -3097,8 +3137,9 @@ static id KPThumbnail(CGImageRef image)
     NSView *content = [self.window contentView];
     BOOL sticker = KPOptionsShown == KPOptionsLibrary && (self.trayBrowserKind == 2 || self.trayBrowserKind == 3) && KPHeldSticker;
     BOOL stamp = ((KPOptionsShown == KPOptionsLibrary && self.trayBrowserKind == 4) || KPOptionsShown == KPOptionsStamps) && self.canvas.tool == KPToolStamp;
-    BOOL toon = KPOptionsShown == KPOptionsLibrary && self.trayBrowserKind == 7 && index >= 0 && index < (NSInteger)[self.trayEntries count];
-    if ((!sticker && !stamp && !toon) || !content) { [ghost removeFromSuperview]; return; }
+    BOOL toon = KPOptionsShown == KPOptionsLibrary && (self.trayBrowserKind == 7 || self.trayBrowserKind == 8) && index >= 0 && index < (NSInteger)[self.trayEntries count] && [self.trayEntries[(NSUInteger)index][0] length];      // a movie tool (no archive) is not a toon
+    BOOL background = KPOptionsShown == KPOptionsLibrary && (self.trayBrowserKind == 0 || self.trayBrowserKind == 1 || self.trayBrowserKind == 9) && index >= 0 && index < (NSInteger)[self.trayEntries count];
+    if ((!sticker && !stamp && !toon && !background) || !content) { [ghost removeFromSuperview]; return; }
     if (!dropped) {
         CGImageRef img = NULL;
         double toonScale = 1;
@@ -3109,9 +3150,10 @@ static id KPThumbnail(CGImageRef image)
             if (t && MHK3DAFrameCount(t)) img = MHK3DACreateImage(t, 0, 0);
             MHK3DAFree(t);
             toonScale = [self placedScaleOfToonEntry:self.trayEntries[(NSUInteger)index] data:data name:name];
-        } else img = sticker ? CGImageRetain(KPHeldSticker) : [self.canvas copyStampImage];
+        } else if (background) img = [self copyBackgroundImage:self.trayEntries[(NSUInteger)index]];
+        else img = sticker ? CGImageRetain(KPHeldSticker) : [self.canvas copyStampImage];
         CGFloat k = self.canvas.pixelsPerPoint;
-        NSSize points = sticker || toon ? NSMakeSize(CGImageGetWidth(img) * toonScale / k, CGImageGetHeight(img) * toonScale / k) : [self.canvas stampViewSize];
+        NSSize points = background && img ? NSMakeSize(180, 180.0 * (double)CGImageGetHeight(img) / (double)MAX((size_t)1, CGImageGetWidth(img))) : sticker || toon ? NSMakeSize(CGImageGetWidth(img) * toonScale / k, CGImageGetHeight(img) * toonScale / k) : [self.canvas stampViewSize];
         NSSize size = [self.canvas convertSize:points toView:content];
         if (!img || size.width == 0) { CGImageRelease(img); return; }
         if (!ghost) { ghost = [[NSImageView alloc] initWithFrame:NSZeroRect]; ghost.imageScaling = NSImageScaleAxesIndependently; ghost.alphaValue = 0.85; }
@@ -3128,6 +3170,7 @@ static id KPThumbnail(CGImageRef image)
     NSPoint p = [self.canvas convertPoint:at fromView:nil];
     if (self.canvas.isHiddenOrHasHiddenAncestor || !NSPointInRect(p, self.canvas.bounds)) return;      // let go off the page: nothing
     if (sticker) { [self.canvas floatSticker:KPHeldSticker centredAt:p]; return; }
+    if (background) { if (![self setBackgroundFromEntry:self.trayEntries[(NSUInteger)index]]) NSBeep(); return; }      // a background let go over the page becomes it
     if (toon) {
         NSArray *entry = self.trayEntries[(NSUInteger)index];
         self.lastToonEntry = entry;
